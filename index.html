@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>LLMFIT Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --panel: #171a21;
+    --border: #2a2e38;
+    --text: #e6e8ec;
+    --muted: #9aa1ac;
+    --accent: #5b9dff;
+    --good: #3fb950;
+    --ok: #d29922;
+    --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .banner {
+    display: none;
+    background: #3a1d1d;
+    border: 1px solid var(--bad);
+    color: #ffb4ae;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+  .banner.visible { display: block; }
+  .banner code {
+    background: #1c1c1c;
+    padding: 2px 5px;
+    border-radius: 4px;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .value { font-size: 18px; margin-top: 4px; font-weight: 600; word-break: break-word; }
+  .toolbar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  input[type="text"] {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    min-width: 220px;
+  }
+  button {
+    background: var(--accent);
+    color: #05070a;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { opacity: 0.9; }
+  .count { color: var(--muted); font-size: 13px; margin-left: auto; }
+  .filters {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .filter-pill {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .filter-pill:hover { color: var(--text); border-color: var(--accent); }
+  .filter-pill.active { background: var(--accent); color: #05070a; border-color: var(--accent); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  th {
+    cursor: pointer;
+    color: var(--muted);
+    font-weight: 600;
+    user-select: none;
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+  }
+  th:hover { color: var(--text); }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #1d212b; }
+  .fit-good { color: var(--good); }
+  .fit-marginal { color: var(--ok); }
+  .fit-poor, .fit-none { color: var(--bad); }
+  .table-wrap { overflow-x: auto; border-radius: 10px; }
+  .loading { color: var(--muted); padding: 20px; }
+</style>
+</head>
+<body>
+  <h1>LLMFIT Dashboard</h1>
+  <div class="subtitle">Live hardware and model-fit data from the local llmfit instance</div>
+
+  <div id="banner" class="banner"></div>
+
+  <div id="systemCards" class="cards"></div>
+
+  <div id="categoryFilters" class="filters"></div>
+  <div id="capabilityFilters" class="filters"></div>
+
+  <div class="toolbar">
+    <input id="search" type="text" placeholder="Filter by name or provider..." />
+    <button id="refreshBtn">Refresh</button>
+    <span id="count" class="count"></span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr id="headerRow"></tr>
+      </thead>
+      <tbody id="modelsBody">
+        <tr><td class="loading" colspan="9">Loading...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+<script>
+const COLUMNS = [
+  { key: "name", label: "Model" },
+  { key: "provider", label: "Provider" },
+  { key: "parameter_count", label: "Params" },
+  { key: "fit_label", label: "Fit" },
+  { key: "score", label: "Score" },
+  { key: "estimated_tps", label: "Est TPS" },
+  { key: "run_mode_label", label: "Run Mode" },
+  { key: "best_quant", label: "Quant" },
+  { key: "installed", label: "Installed" },
+];
+
+let allModels = [];
+let sortKey = "score";
+let sortAsc = false;
+let activeCategory = "All";
+let activeCapabilities = new Set();
+
+const CAPABILITY_LABELS = {
+  tool_use: "Tool Use",
+  vision: "Vision",
+  audio: "Audio",
+};
+
+const CATEGORY_DESCRIPTIONS = {
+  All: "Show models from every category",
+  Chat: "Models tuned for conversational chat",
+  Coding: "Models tuned for code generation and completion",
+  General: "General-purpose models",
+  Multimodal: "Models that handle multiple input types, e.g. text and images",
+  Reasoning: "Models tuned for step-by-step reasoning",
+  Embedding: "Models that produce text embeddings rather than generated text",
+};
+
+const CAPABILITY_DESCRIPTIONS = {
+  tool_use: "Supports function/tool calling",
+  vision: "Can process image inputs",
+  audio: "Can process audio inputs",
+};
+
+const banner = document.getElementById("banner");
+const systemCards = document.getElementById("systemCards");
+const headerRow = document.getElementById("headerRow");
+const modelsBody = document.getElementById("modelsBody");
+const searchInput = document.getElementById("search");
+const countEl = document.getElementById("count");
+const categoryFilters = document.getElementById("categoryFilters");
+const capabilityFilters = document.getElementById("capabilityFilters");
+
+function showBanner(message) {
+  banner.innerHTML = message;
+  banner.classList.add("visible");
+}
+
+function hideBanner() {
+  banner.classList.remove("visible");
+}
+
+function renderHeader() {
+  headerRow.innerHTML = "";
+  for (const col of COLUMNS) {
+    const th = document.createElement("th");
+    th.textContent = col.label + (sortKey === col.key ? (sortAsc ? " ^" : " v") : "");
+    th.addEventListener("click", () => {
+      if (sortKey === col.key) {
+        sortAsc = !sortAsc;
+      } else {
+        sortKey = col.key;
+        sortAsc = false;
+      }
+      renderHeader();
+      renderTable();
+    });
+    headerRow.appendChild(th);
+  }
+}
+
+function fitClass(fitLevel) {
+  if (!fitLevel) return "";
+  return "fit-" + String(fitLevel).toLowerCase();
+}
+
+function renderCategoryFilters() {
+  const categories = ["All", ...new Set(allModels.map((m) => m.category).filter(Boolean))].sort(
+    (a, b) => (a === "All" ? -1 : b === "All" ? 1 : a.localeCompare(b))
+  );
+
+  categoryFilters.innerHTML = "";
+  for (const cat of categories) {
+    const pill = document.createElement("div");
+    pill.className = "filter-pill" + (cat === activeCategory ? " active" : "");
+    pill.textContent = cat;
+    if (CATEGORY_DESCRIPTIONS[cat]) pill.title = CATEGORY_DESCRIPTIONS[cat];
+    pill.addEventListener("click", () => {
+      activeCategory = cat;
+      renderCategoryFilters();
+      renderTable();
+    });
+    categoryFilters.appendChild(pill);
+  }
+}
+
+function renderCapabilityFilters() {
+  const capabilities = [...new Set(allModels.flatMap((m) => m.capability_ids || []))].sort();
+
+  capabilityFilters.innerHTML = "";
+  for (const cap of capabilities) {
+    const pill = document.createElement("div");
+    pill.className = "filter-pill" + (activeCapabilities.has(cap) ? " active" : "");
+    pill.textContent = CAPABILITY_LABELS[cap] || cap;
+    if (CAPABILITY_DESCRIPTIONS[cap]) pill.title = CAPABILITY_DESCRIPTIONS[cap];
+    pill.addEventListener("click", () => {
+      if (activeCapabilities.has(cap)) {
+        activeCapabilities.delete(cap);
+      } else {
+        activeCapabilities.add(cap);
+      }
+      renderCapabilityFilters();
+      renderTable();
+    });
+    capabilityFilters.appendChild(pill);
+  }
+}
+
+function renderTable() {
+  const query = searchInput.value.trim().toLowerCase();
+  let rows = allModels.filter((m) => {
+    if (activeCategory !== "All" && m.category !== activeCategory) return false;
+    if (activeCapabilities.size > 0) {
+      const modelCaps = m.capability_ids || [];
+      for (const cap of activeCapabilities) {
+        if (!modelCaps.includes(cap)) return false;
+      }
+    }
+    if (!query) return true;
+    return (
+      (m.name || "").toLowerCase().includes(query) ||
+      (m.provider || "").toLowerCase().includes(query)
+    );
+  });
+
+  rows = rows.slice().sort((a, b) => {
+    let av = a[sortKey];
+    let bv = b[sortKey];
+    if (av == null) av = sortAsc ? Infinity : -Infinity;
+    if (bv == null) bv = sortAsc ? Infinity : -Infinity;
+    if (typeof av === "string" || typeof bv === "string") {
+      av = String(av).toLowerCase();
+      bv = String(bv).toLowerCase();
+      return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+    }
+    return sortAsc ? av - bv : bv - av;
+  });
+
+  countEl.textContent = `${rows.length} of ${allModels.length} models`;
+
+  modelsBody.innerHTML = "";
+  if (rows.length === 0) {
+    modelsBody.innerHTML = `<tr><td class="loading" colspan="${COLUMNS.length}">No models match.</td></tr>`;
+    return;
+  }
+
+  for (const m of rows) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${m.name ?? ""}</td>
+      <td>${m.provider ?? ""}</td>
+      <td>${m.parameter_count ?? ""}</td>
+      <td class="${fitClass(m.fit_level)}">${m.fit_label ?? ""}</td>
+      <td>${m.score != null ? m.score.toFixed(1) : ""}</td>
+      <td>${m.estimated_tps != null ? m.estimated_tps.toFixed(1) : ""}</td>
+      <td>${m.run_mode_label ?? ""}</td>
+      <td>${m.best_quant ?? ""}</td>
+      <td>${m.installed ? "yes" : ""}</td>
+    `;
+    modelsBody.appendChild(tr);
+  }
+}
+
+function renderSystemCards(payload) {
+  const sys = payload.system || {};
+  const node = payload.node || {};
+  const gpuLabel = sys.has_gpu
+    ? `${sys.gpu_name ?? "GPU"} (${sys.gpu_vram_gb ?? "?"} GB)`
+    : "None detected";
+
+  const cards = [
+    { label: "Node", value: `${node.name ?? "unknown"} (${node.os ?? ""})` },
+    { label: "CPU", value: `${sys.cpu_name ?? "?"}` },
+    { label: "CPU Cores", value: `${sys.cpu_cores ?? "?"}` },
+    { label: "RAM", value: `${sys.available_ram_gb ?? "?"} / ${sys.total_ram_gb ?? "?"} GB free` },
+    { label: "GPU", value: gpuLabel },
+    { label: "Backend", value: `${sys.backend ?? "?"}` },
+  ];
+
+  systemCards.innerHTML = "";
+  for (const c of cards) {
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `<div class="label">${c.label}</div><div class="value">${c.value}</div>`;
+    systemCards.appendChild(div);
+  }
+}
+
+async function fetchJson(path) {
+  const res = await fetch(path);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `${path} returned ${res.status}`);
+  }
+  return res.json();
+}
+
+async function loadAll() {
+  modelsBody.innerHTML = `<tr><td class="loading" colspan="${COLUMNS.length}">Loading...</td></tr>`;
+  try {
+    const [system, models] = await Promise.all([
+      fetchJson("/api/v1/system"),
+      fetchJson("/api/v1/models?limit=200&sort=score"),
+    ]);
+    hideBanner();
+    renderSystemCards(system);
+    allModels = models.models || [];
+    renderCategoryFilters();
+    renderCapabilityFilters();
+    renderTable();
+  } catch (err) {
+    showBanner(
+      `Could not load data from llmfit: ${err.message}. ` +
+      `Make sure <code>server.py</code> is running and llmfit is installed.`
+    );
+    modelsBody.innerHTML = `<tr><td class="loading" colspan="${COLUMNS.length}">No data.</td></tr>`;
+  }
+}
+
+document.getElementById("refreshBtn").addEventListener("click", loadAll);
+searchInput.addEventListener("input", renderTable);
+
+renderHeader();
+loadAll();
+</script>
+</body>
+</html>
