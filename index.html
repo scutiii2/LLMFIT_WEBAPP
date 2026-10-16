@@ -84,6 +84,26 @@
     cursor: pointer;
   }
   button:hover { opacity: 0.9; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  select {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    border-radius: 8px;
+  }
+  .ollama-panel { margin-bottom: 20px; }
+  .ollama-panel .value { font-size: 16px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; line-height: 1.5; }
+  details { margin-top: 10px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--accent); }
+  #ollamaModels { margin-bottom: 0; padding-left: 20px; overflow-wrap: anywhere; }
+  #ollamaModels li { margin-top: 6px; }
+  #downloadPanel { margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
+  progress { display: block; width: 100%; height: 12px; margin-top: 8px; accent-color: var(--accent); }
+  [hidden] { display: none !important; }
+  .ollama-action { font-size: 12px; padding: 6px 10px; }
+  .ollama-tag { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
   .count { color: var(--muted); font-size: 13px; margin-left: auto; }
   .filters {
     display: flex;
@@ -128,9 +148,28 @@
     background: var(--panel);
   }
   th:hover { color: var(--text); }
+  .column-help-button {
+    margin-left: 6px;
+    padding: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1px solid var(--muted);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .column-help-button:hover, .column-help-button:focus-visible {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .column-help-panel { margin-bottom: 12px; }
+  .column-help-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .column-help-heading h2 { margin: 0; font-size: 15px; }
+  #columnHelpText { margin: 10px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-line; }
   tr:last-child td { border-bottom: none; }
   tr:hover td { background: #1d212b; }
-  .fit-good { color: var(--good); }
+  .fit-perfect, .fit-good { color: var(--good); }
   .fit-marginal { color: var(--ok); }
   .fit-poor, .fit-none { color: var(--bad); }
   .table-wrap { overflow-x: auto; border-radius: 10px; }
@@ -145,13 +184,49 @@
 
   <div id="systemCards" class="cards"></div>
 
+  <div class="card ollama-panel">
+    <div class="label">Ollama</div>
+    <div id="ollamaStatus" class="value" role="status">Checking connection...</div>
+    <p id="ollamaHint" class="hint"></p>
+    <p class="hint">Downloads use the displayed Ollama tag. Its quantization may differ from the Quant recommendation in the table.</p>
+    <details id="ollamaInstalled" hidden>
+      <summary id="ollamaInstalledSummary">Installed Ollama models</summary>
+      <ul id="ollamaModels"></ul>
+    </details>
+    <div id="downloadPanel" hidden>
+      <div id="downloadText" role="status" aria-live="polite"></div>
+      <progress id="downloadProgress" max="100" aria-label="Model download progress"></progress>
+    </div>
+  </div>
+
+  <div class="card ollama-panel">
+    <div class="label">Ollama decision models</div>
+    <p class="hint">Classification, routing and scoring models listed at <a href="https://ollama.com/search?c=decision" target="_blank" rel="noopener">ollama.com/search?c=decision</a>.</p>
+    <p class="hint">Fit is approximate (assumes Q4_K_M), not an llmfit result.</p>
+    <p id="decisionError" class="hint fit-poor" hidden></p>
+    <ul id="decisionModels"></ul>
+  </div>
+
   <div id="categoryFilters" class="filters"></div>
   <div id="capabilityFilters" class="filters"></div>
 
   <div class="toolbar">
     <input id="search" type="text" placeholder="Filter by name or provider..." />
+    <select id="ollamaFilter" aria-label="Filter by Ollama availability">
+      <option value="">All models</option>
+      <option value="available">Available on Ollama</option>
+      <option value="installed">Installed in Ollama</option>
+    </select>
     <button id="refreshBtn">Refresh</button>
     <span id="count" class="count"></span>
+  </div>
+
+  <div id="columnHelp" class="card column-help-panel" hidden aria-labelledby="columnHelpTitle">
+    <div class="column-help-heading">
+      <h2 id="columnHelpTitle"></h2>
+      <button id="closeColumnHelp" type="button" aria-label="Close column explanation">Close</button>
+    </div>
+    <p id="columnHelpText" aria-live="polite"></p>
   </div>
 
   <div class="table-wrap">
@@ -160,22 +235,23 @@
         <tr id="headerRow"></tr>
       </thead>
       <tbody id="modelsBody">
-        <tr><td class="loading" colspan="9">Loading...</td></tr>
+        <tr><td class="loading" colspan="10">Loading...</td></tr>
       </tbody>
     </table>
   </div>
 
 <script>
 const COLUMNS = [
-  { key: "name", label: "Model" },
-  { key: "provider", label: "Provider" },
-  { key: "parameter_count", label: "Params" },
-  { key: "fit_label", label: "Fit" },
-  { key: "score", label: "Score" },
-  { key: "estimated_tps", label: "Est TPS" },
-  { key: "run_mode_label", label: "Run Mode" },
-  { key: "best_quant", label: "Quant" },
-  { key: "installed", label: "Installed" },
+  { key: "name", label: "Model", help: "The model's catalog name, usually in publisher/model format. For example, Qwen/Qwen2.5-Coder-7B-Instruct identifies a specific coding model from Qwen. Different variants can have different capabilities and hardware requirements." },
+  { key: "provider", label: "Provider", help: "The organization or publisher behind the model, such as Qwen, Meta, or Google. This is the model's publisher; the runtime used to run or download it, such as Ollama, is shown separately." },
+  { key: "parameter_count", label: "Params", help: "The number of learned parameters (model weights). B means billion: 7B is about 7 billion parameters. Larger models generally require more memory, but this value is not RAM usage and does not guarantee better answers. For mixture-of-experts (MoE) models, only some parameters are active for each token." },
+  { key: "fit_label", label: "Fit", help: "LLMFIT's estimate of how comfortably the model fits your hardware. Perfect indicates ample headroom; Good indicates a workable fit; Marginal indicates limited headroom or compromises; Too Tight means the estimated requirements exceed the available capacity. Fit depends on quantization and context length and is not a guarantee that a particular runtime will run it." },
+  { key: "score", label: "Score", help: "An overall suitability score combining model quality, estimated speed, memory fit, and context capacity. Higher scores indicate stronger recommendations for this machine. It is a ranking estimate, not an accuracy percentage or a measured benchmark result." },
+  { key: "estimated_tps", label: "Est TPS", help: "Estimated generation speed in tokens per second. A token is a piece of text, often part of a word. For example, 40 means roughly 40 generated tokens per second under LLMFIT's assumptions. Higher is faster. Actual speed varies with the runtime, quantization, context length, and system load. A blank value means no estimate is available." },
+  { key: "run_mode_label", label: "Run Mode", help: "The predicted way the model would use your hardware. GPU uses graphics memory; CPU uses the processor and system RAM; CPU/GPU offloading splits work between them. MoE offloading moves expert weights out of GPU memory, and tensor parallelism splits a model across multiple GPUs. This is a recommendation, not confirmation that the model is currently running." },
+  { key: "best_quant", label: "Quant", help: "The weight precision or compression format LLMFIT recommends for your hardware. For example, Q4_K_M is roughly 4-bit quantization and Q8_0 is roughly 8-bit. Lower precision generally saves memory but can reduce answer quality. A blank value can mean the format is not applicable. An Ollama download tag can use a different quantization from this recommendation." },
+  { key: "installed", label: "Installed", help: "Yes means the model was detected in a supported local runtime, or its exact mapped tag is installed in Ollama. A blank cell means it was not detected; it does not necessarily mean the files are absent from your computer. This column includes runtimes other than Ollama. Installed status does not guarantee the model fits your hardware." },
+  { key: "ollama_name", label: "Ollama", help: "Ollama installation status and download action for the exact tag shown below it, such as qwen2.5-coder:7b. Installed in Ollama means that tag was found in Ollama's model list. Download pulls that tag and shows progress. No Ollama tag means LLMFIT has no mapping for this catalog entry. Download buttons are disabled while Ollama is offline or another download is active." },
 ];
 
 let allModels = [];
@@ -183,6 +259,11 @@ let sortKey = "score";
 let sortAsc = false;
 let activeCategory = "All";
 let activeCapabilities = new Set();
+let ollamaConnected = false;
+let ollamaModels = [];
+let installedOllamaTags = new Set();
+let activeDownload = null;
+let activeHelpKey = null;
 
 const CAPABILITY_LABELS = {
   tool_use: "Tool Use",
@@ -214,9 +295,13 @@ const searchInput = document.getElementById("search");
 const countEl = document.getElementById("count");
 const categoryFilters = document.getElementById("categoryFilters");
 const capabilityFilters = document.getElementById("capabilityFilters");
+const ollamaFilter = document.getElementById("ollamaFilter");
+const downloadPanel = document.getElementById("downloadPanel");
+const downloadText = document.getElementById("downloadText");
+const downloadProgress = document.getElementById("downloadProgress");
 
 function showBanner(message) {
-  banner.innerHTML = message;
+  banner.textContent = message;
   banner.classList.add("visible");
 }
 
@@ -228,7 +313,28 @@ function renderHeader() {
   headerRow.innerHTML = "";
   for (const col of COLUMNS) {
     const th = document.createElement("th");
+    th.setAttribute("scope", "col");
     th.textContent = col.label + (sortKey === col.key ? (sortAsc ? " ^" : " v") : "");
+    const helpButton = document.createElement("button");
+    helpButton.type = "button";
+    helpButton.className = "column-help-button";
+    helpButton.textContent = "?";
+    helpButton.title = col.help;
+    helpButton.setAttribute("aria-label", `Explain ${col.label}`);
+    helpButton.setAttribute("aria-controls", "columnHelp");
+    helpButton.setAttribute("aria-expanded", String(activeHelpKey === col.key));
+    helpButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      activeHelpKey = activeHelpKey === col.key ? null : col.key;
+      document.getElementById("columnHelp").hidden = activeHelpKey === null;
+      document.getElementById("columnHelpTitle").textContent = `${col.label} explained`;
+      document.getElementById("columnHelpText").textContent = col.help;
+      // Update the controls in place so keyboard focus stays on the help button.
+      for (const [index, header] of [...headerRow.children].entries()) {
+        header.lastElementChild.setAttribute("aria-expanded", String(COLUMNS[index].key === activeHelpKey));
+      }
+    });
+    th.appendChild(helpButton);
     th.addEventListener("click", () => {
       if (sortKey === col.key) {
         sortAsc = !sortAsc;
@@ -293,6 +399,8 @@ function renderCapabilityFilters() {
 function renderTable() {
   const query = searchInput.value.trim().toLowerCase();
   let rows = allModels.filter((m) => {
+    if (ollamaFilter.value === "available" && !m.ollama_name) return false;
+    if (ollamaFilter.value === "installed" && !isOllamaInstalled(m)) return false;
     if (activeCategory !== "All" && m.category !== activeCategory) return false;
     if (activeCapabilities.size > 0) {
       const modelCaps = m.capability_ids || [];
@@ -303,13 +411,14 @@ function renderTable() {
     if (!query) return true;
     return (
       (m.name || "").toLowerCase().includes(query) ||
-      (m.provider || "").toLowerCase().includes(query)
+      (m.provider || "").toLowerCase().includes(query) ||
+      (m.ollama_name || "").toLowerCase().includes(query)
     );
   });
 
   rows = rows.slice().sort((a, b) => {
-    let av = a[sortKey];
-    let bv = b[sortKey];
+    let av = sortKey === "installed" ? a.installed || isOllamaInstalled(a) : a[sortKey];
+    let bv = sortKey === "installed" ? b.installed || isOllamaInstalled(b) : b[sortKey];
     if (av == null) av = sortAsc ? Infinity : -Infinity;
     if (bv == null) bv = sortAsc ? Infinity : -Infinity;
     if (typeof av === "string" || typeof bv === "string") {
@@ -330,18 +439,193 @@ function renderTable() {
 
   for (const m of rows) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td>${m.name ?? ""}</td>
-      <td>${m.provider ?? ""}</td>
-      <td>${m.parameter_count ?? ""}</td>
-      <td class="${fitClass(m.fit_level)}">${m.fit_label ?? ""}</td>
-      <td>${m.score != null ? m.score.toFixed(1) : ""}</td>
-      <td>${m.estimated_tps != null ? m.estimated_tps.toFixed(1) : ""}</td>
-      <td>${m.run_mode_label ?? ""}</td>
-      <td>${m.best_quant ?? ""}</td>
-      <td>${m.installed ? "yes" : ""}</td>
-    `;
+    const values = [m.name, m.provider, m.parameter_count, m.fit_label,
+      m.score != null ? m.score.toFixed(1) : "",
+      m.estimated_tps != null ? m.estimated_tps.toFixed(1) : "",
+      m.run_mode_label, m.best_quant, m.installed || isOllamaInstalled(m) ? "yes" : ""];
+    for (const [index, value] of values.entries()) {
+      const td = document.createElement("td");
+      td.textContent = value ?? "";
+      if (index === 3) td.className = fitClass(m.fit_level);
+      tr.appendChild(td);
+    }
+    const action = document.createElement("td");
+    if (!m.ollama_name) {
+      action.textContent = "No Ollama tag";
+      action.className = "hint";
+    } else if (isOllamaInstalled(m)) {
+      action.textContent = "Installed in Ollama";
+      action.className = "fit-good";
+      action.title = m.ollama_name;
+    } else {
+      const button = document.createElement("button");
+      button.className = "ollama-action";
+      button.textContent = activeDownload === m.ollama_name ? "Downloading..." : "Download";
+      button.disabled = !ollamaConnected || activeDownload !== null;
+      button.title = `${m.ollama_name} — Ollama's quantization may differ from the recommendation`;
+      button.setAttribute("aria-label", `Download ${m.ollama_name} with Ollama`);
+      button.addEventListener("click", () => downloadModel(m.ollama_name));
+      action.appendChild(button);
+    }
+    if (m.ollama_name) {
+      const tag = document.createElement("span");
+      tag.className = "ollama-tag";
+      tag.textContent = m.ollama_name;
+      action.appendChild(tag);
+    }
+    tr.appendChild(action);
     modelsBody.appendChild(tr);
+  }
+}
+
+function normalizeOllamaTag(tag) {
+  // Only an omitted tag is equivalent to :latest; never match by model family.
+  return tag.split("/").pop().includes(":") ? tag : `${tag}:latest`;
+}
+
+function isOllamaInstalled(model) {
+  return Boolean(model.ollama_name && installedOllamaTags.has(normalizeOllamaTag(model.ollama_name)));
+}
+
+async function loadOllama(updateTable = true) {
+  let status;
+  try {
+    status = await fetchJson("/api/ollama/status");
+  } catch (err) {
+    status = { connected: false, models: [], error: err.message };
+  }
+  ollamaConnected = status.connected === true;
+  ollamaModels = ollamaConnected ? status.models || [] : [];
+  installedOllamaTags = new Set(ollamaModels.map((m) => m.name || m.model).filter(Boolean).map(normalizeOllamaTag));
+  const statusEl = document.getElementById("ollamaStatus");
+  statusEl.textContent = ollamaConnected ? `Connected · ${ollamaModels.length} installed ${ollamaModels.length === 1 ? "model" : "models"}` : "Offline";
+  statusEl.className = "value " + (ollamaConnected ? "fit-good" : "fit-marginal");
+  statusEl.title = status.error || "";
+  document.getElementById("ollamaHint").textContent = ollamaConnected
+    ? "Choose a model below to download, or filter to models already installed in Ollama."
+    : "Start the Ollama desktop app or run ollama serve, then click Refresh. LLMFIT results are still available.";
+  document.getElementById("ollamaInstalled").hidden = ollamaModels.length === 0;
+  document.getElementById("ollamaInstalledSummary").textContent = `Installed Ollama models (${ollamaModels.length})`;
+  const list = document.getElementById("ollamaModels");
+  list.innerHTML = "";
+  for (const model of ollamaModels) {
+    const li = document.createElement("li");
+    const details = [model.details?.quantization_level,
+      Number.isFinite(model.size) ? `${(model.size / 1e9).toFixed(1)} GB` : ""].filter(Boolean);
+    li.textContent = `${model.name || model.model}${details.length ? " · " + details.join(" · ") : ""}`;
+    list.appendChild(li);
+  }
+  if (updateTable) renderTable();
+}
+
+async function loadDecisionModels() {
+  const list = document.getElementById("decisionModels");
+  const errorEl = document.getElementById("decisionError");
+  let payload;
+  try {
+    payload = await fetchJson("/api/ollama/decision");
+  } catch (err) {
+    payload = { models: [], error: err.message };
+  }
+  errorEl.hidden = !payload.error;
+  errorEl.textContent = payload.error || "";
+  list.innerHTML = "";
+  for (const model of payload.models || []) {
+    const li = document.createElement("li");
+    const meta = [...model.sizes, model.cloud ? "cloud" : "", ...model.capabilities.filter((c) => c !== "decision")].filter(Boolean);
+    li.textContent = `${model.name}${meta.length ? " · " + meta.join(" · ") : ""} — ${model.description} `;
+    if (model.cloud) {
+      li.appendChild(document.createTextNode("(cloud-hosted, no local download)"));
+    } else if (installedOllamaTags.has(normalizeOllamaTag(model.name))) {
+      const done = document.createElement("span");
+      done.className = "fit-good";
+      done.textContent = "Installed in Ollama";
+      li.appendChild(done);
+    } else {
+      const button = document.createElement("button");
+      button.className = "ollama-action";
+      button.textContent = "Download";
+      button.disabled = !ollamaConnected || activeDownload !== null;
+      button.setAttribute("aria-label", `Download ${model.name} with Ollama`);
+      button.addEventListener("click", () => downloadModel(model.name));
+      li.appendChild(button);
+    }
+    for (const estimate of model.estimates || []) {
+      const fit = document.createElement("div");
+      fit.className = estimate.fit_level === "too_tight" ? "fit-poor" : fitClass(estimate.fit_level);
+      fit.textContent = `${estimate.size} \u00b7 ~${estimate.memory_gb.toFixed(1)} GB \u00b7 ${estimate.fit_label}`;
+      li.appendChild(fit);
+    }
+    list.appendChild(li);
+  }
+}
+
+async function downloadModel(tag) {
+  if (activeDownload !== null || !ollamaConnected) return;
+  activeDownload = tag;
+  downloadPanel.hidden = false;
+  downloadText.className = "";
+  downloadText.textContent = `Starting download: ${tag}`;
+  downloadProgress.hidden = false;
+  downloadProgress.removeAttribute("value");
+  renderTable();
+  let reader;
+  let completed = false;
+  try {
+    const response = await fetch("/api/ollama/pull", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: tag }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || `Download returned ${response.status}`);
+    }
+    if (!response.body) throw new Error("Download progress stream is unavailable.");
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    function consume(line) {
+      if (!line.trim()) return;
+      const update = JSON.parse(line);
+      if (update.error) throw new Error(update.error);
+      if (update.status === "success") completed = true;
+      let percentage = "";
+      if (update.total > 0 && Number.isFinite(update.completed)) {
+        const percent = Math.min(100, Math.max(0, 100 * update.completed / update.total));
+        downloadProgress.value = percent;
+        percentage = ` · ${percent.toFixed(0)}% of current layer`;
+      } else {
+        downloadProgress.removeAttribute("value");
+      }
+      downloadText.textContent = `${tag}: ${update.status || "Downloading"}${percentage}`;
+    }
+    while (true) {
+      const { value, done } = await reader.read();
+      pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) consume(line);
+      if (done) break;
+    }
+    consume(pending);
+    if (!completed) throw new Error("Download stream ended before success. Click Refresh to check installed models, then retry if needed.");
+    downloadProgress.value = 100;
+    downloadText.className = "fit-good";
+    downloadText.textContent = `Downloaded ${tag}. Ready to use with Ollama.`;
+    await loadOllama();
+  } catch (err) {
+    downloadText.className = "fit-poor";
+    downloadText.textContent = `Download failed for ${tag}: ${err.message}`;
+    downloadProgress.hidden = true;
+  } finally {
+    if (reader) {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    activeDownload = null;
+    renderTable();
+    loadDecisionModels();
   }
 }
 
@@ -380,12 +664,17 @@ async function fetchJson(path) {
 }
 
 async function loadAll() {
+  const refreshButton = document.getElementById("refreshBtn");
+  refreshButton.disabled = true;
+  const ollamaRefresh = loadOllama(false);
   modelsBody.innerHTML = `<tr><td class="loading" colspan="${COLUMNS.length}">Loading...</td></tr>`;
   try {
     const [system, models] = await Promise.all([
       fetchJson("/api/v1/system"),
       fetchJson("/api/v1/models?limit=200&sort=score"),
+      ollamaRefresh,
     ]);
+    await loadDecisionModels();
     hideBanner();
     renderSystemCards(system);
     allModels = models.models || [];
@@ -395,14 +684,28 @@ async function loadAll() {
   } catch (err) {
     showBanner(
       `Could not load data from llmfit: ${err.message}. ` +
-      `Make sure <code>server.py</code> is running and llmfit is installed.`
+      `Make sure server.py is running and llmfit is installed.`
     );
     modelsBody.innerHTML = `<tr><td class="loading" colspan="${COLUMNS.length}">No data.</td></tr>`;
+  } finally {
+    await ollamaRefresh;
+    refreshButton.disabled = false;
   }
 }
 
 document.getElementById("refreshBtn").addEventListener("click", loadAll);
 searchInput.addEventListener("input", renderTable);
+ollamaFilter.addEventListener("change", renderTable);
+document.getElementById("closeColumnHelp").addEventListener("click", () => {
+  const previousKey = activeHelpKey;
+  activeHelpKey = null;
+  document.getElementById("columnHelp").hidden = true;
+  const previousHeader = headerRow.children[COLUMNS.findIndex((col) => col.key === previousKey)];
+  if (previousHeader) {
+    previousHeader.lastElementChild.setAttribute("aria-expanded", "false");
+    previousHeader.lastElementChild.focus();
+  }
+});
 
 renderHeader();
 loadAll();
